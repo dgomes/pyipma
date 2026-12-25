@@ -5,6 +5,11 @@ dates follow repository tags where available, or version-bump commits otherwise.
 Early entries without a matching tag or version bump retain the original README's
 version labels and omit dates.
 
+## Unreleased
+
+* Report missing upstream observations in live test failures for station
+  1210702 (Aveiro, Universidade).
+
 ## 3.1.0 — 2026-11-21
 
 **Python 3.14, Richer Forecasts, and Typed APIs**

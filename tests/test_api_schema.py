@@ -19,19 +19,6 @@ from pyipma.uv import UV, UV_risks
 from pyipma.warnings import Warning, Warnings
 
 
-class RecordingAPI:
-    """Record responses from actual requests for comparison with parsed objects."""
-
-    def __init__(self, api):
-        self.api = api
-        self.responses = {}
-
-    async def retrieve(self, url, **kwargs):
-        response = await self.api.retrieve(url, **kwargs)
-        self.responses[url] = response
-        return response
-
-
 def assert_modeled_fields(rows, model, aliases=()):
     modeled = {field.name for field in fields(model)} | set(aliases)
     received = set().union(*(row.keys() for row in rows))
@@ -52,14 +39,13 @@ def assert_modeled_fields(rows, model, aliases=()):
          {"classPrecInt", "descClassPrecIntEN", "descClassPrecIntPT"}),
     ],
 )
-async def test_auxiliary_fields(live_api, parser_type, model, aliases):
-    api = RecordingAPI(live_api)
-    parser = parser_type(api)
+async def test_auxiliary_fields(recording_api, parser_type, model, aliases):
+    parser = parser_type(recording_api)
     if parser_type in (Districts, Forecast_Locations, Sea_Locations):
         assert await parser.get(None, None)
     else:
         assert isinstance(await parser.get(0), model)
-    raw = api.responses[parser.endpoint]
+    raw = recording_api.responses[parser.endpoint]
     if isinstance(raw, dict):
         assert set(raw) <= {"owner", "country", "data"}
         assert parser.owner == raw["owner"]
@@ -68,11 +54,10 @@ async def test_auxiliary_fields(live_api, parser_type, model, aliases):
     assert_modeled_fields(raw, model, aliases)
 
 
-async def test_station_fields(live_api):
-    api = RecordingAPI(live_api)
-    parser = Stations(api)
+async def test_station_fields(recording_api):
+    parser = Stations(recording_api)
     assert await parser.get(None, None)
-    raw = api.responses[parser.endpoint]
+    raw = recording_api.responses[parser.endpoint]
     for feature in raw:
         assert set(feature) <= {"type", "geometry", "properties"}
         assert set(feature["geometry"]) <= {"type", "coordinates"}
@@ -81,10 +66,9 @@ async def test_station_fields(live_api):
 
 @pytest.mark.parametrize("period", [1, 3, 24])
 @pytest.mark.parametrize("location_id", [1010500, 1030300, 1110600, 2310300, 3470100])
-async def test_forecast_fields(live_api, period, location_id):
-    api = RecordingAPI(live_api)
-    forecasts = await Forecast_days(api).get(location_id, period)
-    raw = api.responses[f"http://api.ipma.pt/public-data/forecast/aggregate/{location_id}.json"]
+async def test_forecast_fields(recording_api, period, location_id):
+    forecasts = await Forecast_days(recording_api).get(location_id, period)
+    raw = recording_api.responses[f"http://api.ipma.pt/public-data/forecast/aggregate/{location_id}.json"]
     assert_modeled_fields(raw, Forecast, {"globalIdLocal"})
     by_date = {(row["dataPrev"], row["idPeriodo"]): row for row in raw}
     assert forecasts
@@ -110,21 +94,22 @@ async def test_forecast_fields(live_api, period, location_id):
             assert getattr(forecast, name) == getattr(forecast, key)
 
 
-async def test_observation_fields(live_api):
-    api = RecordingAPI(live_api)
-    assert await Observations(api).get(1210702)
-    raw = next(iter(api.responses.values()))
-    assert_modeled_fields(
-        [row for stations in raw.values() for row in stations.values() if row is not None],
-        Observation,
+async def test_observation_fields(recording_api):
+    station_id = 1210702
+    observations = await Observations(recording_api).get(station_id)
+    raw = next(iter(recording_api.responses.values()))
+    assert any(stations.get(str(station_id)) is not None for stations in raw.values()), (
+        f"The upstream IPMA API returned no observations for station {station_id}, Aveiro (Universidade)."
     )
+    assert observations, f"IPMA returned observations for station {station_id}, but pyipma parsed none."
+    rows = [row for stations in raw.values() for row in stations.values() if row is not None]
+    assert_modeled_fields(rows, Observation)
 
 
-async def test_sea_forecast_fields(live_api):
-    api = RecordingAPI(live_api)
-    parser = SeaForecasts(api)
+async def test_sea_forecast_fields(recording_api):
+    parser = SeaForecasts(recording_api)
     assert await parser.get(1160926)
-    for url, raw in api.responses.items():
+    for url, raw in recording_api.responses.items():
         if "hp-daily-sea-forecast" not in url:
             continue
         assert set(raw) <= {"owner", "country", "forecastDate", "dataUpdate", "data"}
@@ -134,11 +119,10 @@ async def test_sea_forecast_fields(live_api):
 
 
 @pytest.mark.parametrize("day", [0, 1])
-async def test_fire_risk_fields(live_api, day):
-    api = RecordingAPI(live_api)
-    parser = RCM_day(api, day)
+async def test_fire_risk_fields(recording_api, day):
+    parser = RCM_day(recording_api, day)
     risks = await parser.get(None, None)
-    raw = api.responses[parser.endpoint]
+    raw = recording_api.responses[parser.endpoint]
     assert set(raw) <= {"dataPrev", "dataRun", "fileDate", "local"}
     assert risks
     for risk in risks:
@@ -149,15 +133,13 @@ async def test_fire_risk_fields(live_api, day):
     assert_modeled_fields([row["data"] for row in raw["local"].values()], RCM)
 
 
-async def test_uv_fields(live_api):
-    api = RecordingAPI(live_api)
-    parser = UV_risks(api)
+async def test_uv_fields(recording_api):
+    parser = UV_risks(recording_api)
     assert await parser.get()
-    assert_modeled_fields(api.responses[parser.endpoint], UV)
+    assert_modeled_fields(recording_api.responses[parser.endpoint], UV)
 
 
-async def test_warning_fields(live_api):
-    api = RecordingAPI(live_api)
-    parser = Warnings(api)
+async def test_warning_fields(recording_api):
+    parser = Warnings(recording_api)
     await parser.get("AVR")
-    assert_modeled_fields(api.responses[parser.endpoint], Warning)
+    assert_modeled_fields(recording_api.responses[parser.endpoint], Warning)

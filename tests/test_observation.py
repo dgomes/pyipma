@@ -94,16 +94,20 @@ async def test_observations_reject_invalid_measurements(static_api):
         await Observations(api).get(123)
 
 
-async def test_observations(live_api):
-    observations = await Observations(live_api).get(1210702)
-
-    assert observations
+async def test_observations(recording_api):
+    station_id = 1210702
+    observations = await Observations(recording_api).get(station_id)
+    raw = recording_api.responses[ENDPOINT]
+    assert any(stations.get(str(station_id)) is not None for stations in raw.values()), (
+        f"The upstream IPMA API returned no observations for station {station_id}, Aveiro (Universidade)."
+    )
+    assert observations, f"IPMA returned observations for station {station_id}, but pyipma parsed none."
     assert [item.timestamp for item in observations] == sorted(
         item.timestamp for item in observations
     )
     for observation in observations:
         assert isinstance(observation, Observation)
-        assert observation.idEstacao == 1210702
+        assert observation.idEstacao == station_id
         assert isinstance(observation.timestamp, datetime)
         for value in (
             observation.temperature,
@@ -116,4 +120,4 @@ async def test_observations(live_api):
         ):
             assert value is None or isinstance(value, (int, float))
         assert isinstance(observation.wind_direction, str)
-        assert str(observation).startswith("Weather in 1210702")
+        assert str(observation).startswith(f"Weather in {station_id}")
